@@ -118,6 +118,9 @@ class Version256RequestsTest extends TestCase
         $this->assertSame(8, substr_count($html, 'data-riding-past-edit'));
         $this->assertSame(12, substr_count($html, 'data-riding-past-claim'));
         $this->assertStringContainsString('data-riding-past-older', $html);
+        // Fenêtre de choix : un bouton par possibilité, la valeur actuelle transmise pour la surbrillance.
+        $this->assertSame(1, substr_count($html, 'data-riding-past-dialog'));
+        $this->assertStringNotContainsString('data-riding-past-form', $html);
 
         // Propriétaire : tous les jours se corrigent.
         $this->fresh();

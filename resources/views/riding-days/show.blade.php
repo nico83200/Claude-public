@@ -104,9 +104,9 @@
 
         {{-- Jours passés : qui a vraiment monté (échange oublié, jour libre finalement monté, repos). Jours libres compris. --}}
         @if ($pastPage)
-            <div id="jours-passes" class="scroll-mt-20">
+            <div id="jours-passes" class="scroll-mt-20" x-data="{ day: null, pick(d) { this.day = d; this.$refs.pastDialog.showModal() } }">
                 <x-section :title="$pastPage === 1 ? 'Les 4 semaines passées' : 'Jours passés'" data-riding-past>
-                    <p class="mb-2 text-sm text-slate-600">Corrigez qui a monté (ou un jour de repos) : les jours et séances du mois sont recalculés et les personnes concernées sont prévenues.</p>
+                    <p class="mb-2 text-sm text-slate-600">Touchez un jour pour indiquer qui a monté (ou un jour de repos) : les jours et séances du mois sont recalculés et les personnes concernées sont prévenues.</p>
                     @foreach ($past as $date => $info)
                         @php
                             $u = $info['user'];
@@ -114,33 +114,58 @@
                             $mine = $u?->id === $me->id;
                             $usual = $weekly[$day->isoWeekday()] ?? null;
                             $isFree = ! $u && empty($info['rest']);
+                            // Choix proposés dans la fenêtre : tous (propriétaire, personne du jour) ou « Moi » pour un jour resté libre.
+                            $current = ! empty($info['rest']) ? 'rest' : ($u ? (string) $u->id : '');
+                            $choices = match (true) {
+                                $mine || $canManage => array_merge($options->map(fn ($name, $id) => [(string) $id, $name])->values()->all(), [['', 'Libre'], ['rest', 'Repos']]),
+                                $canRide && $isFree => [[(string) $me->id, 'Moi (j\'ai monté ce jour-là)'], ['', 'Libre']],
+                                default => null,
+                            };
+                            $label = $day->isYesterday() ? 'Hier' : ucfirst($day->translatedFormat('D j M'));
                         @endphp
-                        <div id="jour-{{ $date }}" class="scroll-mt-40 border-t border-slate-100 py-2.5 first:border-0" x-data="{ open: false }" data-riding-past-date="{{ $date }}" data-return-anchor>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="w-28 shrink-0 text-sm font-medium text-slate-700">{{ $day->isYesterday() ? 'Hier' : ucfirst($day->translatedFormat('D j M')) }}</span>
+                        <div id="jour-{{ $date }}" class="scroll-mt-40 border-t border-slate-100 first:border-0" data-riding-past-date="{{ $date }}" data-return-anchor>
+                            @if ($choices)
+                                <button type="button" class="flex min-h-12 w-full items-center gap-2 rounded-xl py-2.5 text-left hover:bg-slate-50 focus-visible:bg-slate-50"
+                                    @click="pick({{ \Illuminate\Support\Js::from(['date' => $date, 'title' => ucfirst($day->translatedFormat('l j F')), 'current' => $current, 'choices' => $choices]) }})"
+                                    aria-haspopup="dialog" {{ $mine || $canManage ? 'data-riding-past-edit' : 'data-riding-past-claim' }}>
+                            @else
+                                <div class="flex min-h-12 items-center gap-2 py-2.5">
+                            @endif
+                                <span class="w-28 shrink-0 text-sm font-medium text-slate-700">{{ $label }}</span>
                                 <span class="min-w-28 flex-1 text-sm {{ $mine ? 'font-semibold text-brand-900' : ($u ? 'text-slate-900' : 'text-slate-400') }}">@if (! empty($info['rest']))<span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-700">Repos</span>@else{{ $u ? ($mine ? 'Moi' : $u->name) : 'Libre' }}@endif
                                     @if ($info['changed'])<span class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">corrigé{{ $usual && $usual->id !== $u?->id ? ' · habituellement '.($usual->id === $me->id ? 'moi' : $usual->name) : '' }}</span>@endif
                                 </span>
-                                @if ($mine || $canManage)
-                                    <button type="button" class="btn-ghost min-h-11 px-3 text-sm" @click="open = ! open" :aria-expanded="open" data-riding-past-edit>Corriger</button>
-                                @elseif ($canRide && $isFree)
-                                    <form method="POST" action="{{ route('horses.riding-days.give', $horse) }}" data-riding-past-claim>
-                                        @csrf
-                                        <input type="hidden" name="date" value="{{ $date }}"><input type="hidden" name="to" value="{{ $me->id }}">
-                                        <button class="btn-ghost min-h-11 px-3 text-sm">J'ai monté ce jour-là</button>
-                                    </form>
-                                @endif
-                            </div>
-                            @if ($mine || $canManage)
-                                <form x-show="open" x-cloak method="POST" action="{{ route('horses.riding-days.give', $horse) }}" class="mt-2 flex flex-wrap items-end gap-2 rounded-2xl bg-slate-50 p-3" data-riding-past-form>
-                                    @csrf
-                                    <input type="hidden" name="date" value="{{ $date }}">
-                                    <x-select name="to" :id="'past_to_'.$date" :label="'Le '.$day->translatedFormat('l j F').', a monté :'" :options="(empty($info['rest']) ? ['rest' => 'Repos (le cheval n\'a pas travaillé)'] : []) + $options->except($u?->id)->all()" placeholder="Personne (jour libre)" class="min-w-48 flex-1" />
-                                    <button class="btn-primary min-h-11">Enregistrer</button>
-                                </form>
+                            @if ($choices)
+                                    <svg class="h-4 w-4 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.2 14.8a.75.75 0 0 1 0-1.06L10.94 10 7.2 6.26a.75.75 0 1 1 1.06-1.06l4.27 4.27a.75.75 0 0 1 0 1.06L8.26 14.8a.75.75 0 0 1-1.06 0Z" clip-rule="evenodd"/></svg>
+                                </button>
+                            @else
+                                </div>
                             @endif
                         </div>
                     @endforeach
+
+                    {{-- Fenêtre d'un jour passé : un bouton par possibilité, l'actuelle en surbrillance ; un toucher enregistre. --}}
+                    <dialog x-ref="pastDialog" class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl p-0 backdrop:bg-slate-900/40" @click.self="$el.close()" data-riding-past-dialog>
+                        <template x-if="day">
+                            <div class="p-5">
+                                <h3 class="text-base font-semibold text-slate-900" x-text="day.title"></h3>
+                                <p class="mt-1 text-sm text-slate-600">Qui a monté {{ $horse->shortName() }} ce jour-là ?</p>
+                                <form method="POST" action="{{ route('horses.riding-days.give', $horse) }}" class="mt-4 grid gap-2" x-data="{ busy: false }" @submit="if (busy) { $event.preventDefault() } busy = true" :class="busy && 'pointer-events-none opacity-70'">
+                                    @csrf
+                                    <input type="hidden" name="date" :value="day.date">
+                                    <template x-for="c in day.choices" :key="c[0]">
+                                        <button type="submit" name="to" :value="c[0]" class="min-h-12 w-full justify-center"
+                                            :class="c[0] === day.current ? 'btn-primary pointer-events-none' : 'btn-secondary'"
+                                            :aria-pressed="(c[0] === day.current).toString()" :tabindex="c[0] === day.current ? -1 : 0"
+                                            @click="if (c[0] === day.current) { $event.preventDefault() }">
+                                            <span x-text="c[1]"></span><span x-show="c[0] === day.current" class="ml-1 text-xs font-normal opacity-80">· actuel</span>
+                                        </button>
+                                    </template>
+                                </form>
+                                <button type="button" class="btn-ghost mt-3 min-h-11 w-full justify-center" @click="$refs.pastDialog.close()">Fermer</button>
+                            </div>
+                        </template>
+                    </dialog>
                     <div class="mt-3 flex flex-wrap gap-2">
                         @if ($morePast)
                             <a href="{{ route('horses.riding-days', [$horse, 'passe' => $pastPage + 1]) }}#jours-passes" class="btn-secondary min-h-11" data-riding-past-older>4 semaines plus tôt</a>
