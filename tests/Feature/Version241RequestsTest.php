@@ -111,9 +111,11 @@ class Version241RequestsTest extends TestCase
         $this->assertNotNull($this->noteWith($owner, 'Léa Durand laisse lundi 19 octobre libre pour Uni.'));
         $this->actingAs($owner)->get(route('calendar.index', ['view' => 'week', 'date' => '2026-10-19']))->assertSee('Jour libre · échange');
 
-        // Léa ne peut pas céder le mercredi du propriétaire, ni un jour passé.
+        // Léa ne peut pas céder le mercredi du propriétaire, ni corriger après coup un jour passé qui n'était pas le sien (2.56).
         $this->actingAs($lea)->post(route('horses.riding-days.give', $horse), ['date' => '2026-10-21', 'to' => $lea->id])->assertSessionHasErrors('date');
-        $this->actingAs($lea)->post(route('horses.riding-days.give', $horse), ['date' => '2026-10-12'])->assertSessionHasErrors('date');
+        $this->actingAs($lea)->post(route('horses.riding-days.give', $horse), ['date' => '2026-10-14'])->assertSessionHasErrors('date');
+        // Son lundi passé, oui : correction après coup.
+        $this->actingAs($lea)->post(route('horses.riding-days.give', $horse), ['date' => '2026-10-12'])->assertSessionHas('success', 'Lundi 12 octobre corrigé : jour libre.');
 
         // Le propriétaire laisse son mercredi 21 à Léa : Léa est prévenue.
         $this->actingAs($owner)->post(route('horses.riding-days.give', $horse), ['date' => '2026-10-21', 'to' => $lea->id])->assertSessionHas('success');

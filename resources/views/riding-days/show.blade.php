@@ -97,12 +97,78 @@
                 <p class="text-sm text-slate-500">Aucun jour attribué pour l'instant{{ $canManage ? ' : choisissez la semaine type.' : '.' }}</p>
             @endforelse
             <p class="mt-3 text-xs text-slate-500">La personne qui reçoit le jour est prévenue ; un jour laissé libre par une demi-pension est signalé au propriétaire.</p>
+            @unless ($pastPage)
+                <a href="{{ route('horses.riding-days', [$horse, 'passe' => 1]) }}#jours-passes" class="btn-ghost mt-2 min-h-11 px-3 text-sm" data-riding-past-open>Jours passés : corriger après coup</a>
+            @endunless
         </x-section>
+
+        {{-- Jours passés : qui a vraiment monté (échange oublié, jour libre finalement monté, repos). Jours libres compris. --}}
+        @if ($pastPage)
+            <div id="jours-passes" class="scroll-mt-20">
+                <x-section :title="$pastPage === 1 ? 'Les 4 semaines passées' : 'Jours passés'" data-riding-past>
+                    <p class="mb-2 text-sm text-slate-600">Corrigez qui a monté (ou un jour de repos) : les jours et séances du mois sont recalculés et les personnes concernées sont prévenues.</p>
+                    @foreach ($past as $date => $info)
+                        @php
+                            $u = $info['user'];
+                            $day = \Illuminate\Support\Carbon::parse($date);
+                            $mine = $u?->id === $me->id;
+                            $usual = $weekly[$day->isoWeekday()] ?? null;
+                            $isFree = ! $u && empty($info['rest']);
+                        @endphp
+                        <div id="jour-{{ $date }}" class="scroll-mt-40 border-t border-slate-100 py-2.5 first:border-0" x-data="{ open: false }" data-riding-past-date="{{ $date }}" data-return-anchor>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="w-28 shrink-0 text-sm font-medium text-slate-700">{{ $day->isYesterday() ? 'Hier' : ucfirst($day->translatedFormat('D j M')) }}</span>
+                                <span class="min-w-28 flex-1 text-sm {{ $mine ? 'font-semibold text-brand-900' : ($u ? 'text-slate-900' : 'text-slate-400') }}">@if (! empty($info['rest']))<span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-700">Repos</span>@else{{ $u ? ($mine ? 'Moi' : $u->name) : 'Libre' }}@endif
+                                    @if ($info['changed'])<span class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">corrigé{{ $usual && $usual->id !== $u?->id ? ' · habituellement '.($usual->id === $me->id ? 'moi' : $usual->name) : '' }}</span>@endif
+                                </span>
+                                @if ($mine || $canManage)
+                                    <button type="button" class="btn-ghost min-h-11 px-3 text-sm" @click="open = ! open" :aria-expanded="open" data-riding-past-edit>Corriger</button>
+                                @elseif ($canRide && $isFree)
+                                    <form method="POST" action="{{ route('horses.riding-days.give', $horse) }}" data-riding-past-claim>
+                                        @csrf
+                                        <input type="hidden" name="date" value="{{ $date }}"><input type="hidden" name="to" value="{{ $me->id }}">
+                                        <button class="btn-ghost min-h-11 px-3 text-sm">J'ai monté ce jour-là</button>
+                                    </form>
+                                @endif
+                            </div>
+                            @if ($mine || $canManage)
+                                <form x-show="open" x-cloak method="POST" action="{{ route('horses.riding-days.give', $horse) }}" class="mt-2 flex flex-wrap items-end gap-2 rounded-2xl bg-slate-50 p-3" data-riding-past-form>
+                                    @csrf
+                                    <input type="hidden" name="date" value="{{ $date }}">
+                                    <x-select name="to" :id="'past_to_'.$date" :label="'Le '.$day->translatedFormat('l j F').', a monté :'" :options="(empty($info['rest']) ? ['rest' => 'Repos (le cheval n\'a pas travaillé)'] : []) + $options->except($u?->id)->all()" placeholder="Personne (jour libre)" class="min-w-48 flex-1" />
+                                    <button class="btn-primary min-h-11">Enregistrer</button>
+                                </form>
+                            @endif
+                        </div>
+                    @endforeach
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        @if ($morePast)
+                            <a href="{{ route('horses.riding-days', [$horse, 'passe' => $pastPage + 1]) }}#jours-passes" class="btn-secondary min-h-11" data-riding-past-older>4 semaines plus tôt</a>
+                        @endif
+                        @if ($pastPage > 1)
+                            <a href="{{ route('horses.riding-days', [$horse, 'passe' => $pastPage - 1]) }}#jours-passes" class="btn-ghost min-h-11 px-3">Plus récent</a>
+                        @endif
+                        <a href="{{ route('horses.riding-days', $horse) }}" class="btn-ghost min-h-11 px-3">Masquer les jours passés</a>
+                    </div>
+                    <p class="mt-2 text-xs text-slate-500">Jours modifiables sur les 3 derniers mois.</p>
+                </x-section>
+            </div>
+        @endif
 
         {{-- Ce mois-ci : jours prévus et séances notées, par personne. --}}
         @if ($month)
             <x-section :title="ucfirst(today()->translatedFormat('F')).' : jours et séances'" data-riding-month>
                 @foreach ($month as $row)
+                    <div class="flex items-center justify-between gap-3 border-t border-slate-100 py-2 text-sm first:border-0">
+                        <span class="font-medium {{ $row['user']->id === $me->id ? 'text-brand-900' : 'text-slate-900' }}">{{ $row['user']->id === $me->id ? 'Moi' : $row['user']->name }}</span>
+                        <span class="text-slate-600">{{ \App\Support\Fr::count($row['planned'], 'jour prévu', 'jours prévus') }} · {{ \App\Support\Fr::count($row['sessions'], 'séance notée', 'séances notées') }}</span>
+                    </div>
+                @endforeach
+            </x-section>
+        @endif
+        @if ($pastMonth && $pastMonth['rows'])
+            <x-section :title="ucfirst($pastMonth['label']).' : jours et séances'" data-riding-past-month>
+                @foreach ($pastMonth['rows'] as $row)
                     <div class="flex items-center justify-between gap-3 border-t border-slate-100 py-2 text-sm first:border-0">
                         <span class="font-medium {{ $row['user']->id === $me->id ? 'text-brand-900' : 'text-slate-900' }}">{{ $row['user']->id === $me->id ? 'Moi' : $row['user']->name }}</span>
                         <span class="text-slate-600">{{ \App\Support\Fr::count($row['planned'], 'jour prévu', 'jours prévus') }} · {{ \App\Support\Fr::count($row['sessions'], 'séance notée', 'séances notées') }}</span>

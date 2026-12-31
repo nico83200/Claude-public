@@ -73,7 +73,14 @@ const withY = (rec) => (rec.originPath === location.pathname ? { ...rec, y: wind
 export function startReturnPosition() {
     const nav = performance.getEntriesByType?.('navigation')?.[0]?.type;
     const rec = read();
-    if (shouldRestore(rec, here(), Date.now(), nav)) {
+    // Ancre posée par le serveur (ex. jour corrigé) : elle prime sur la position retenue.
+    const anchor = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    if (anchor && anchor.hasAttribute('data-return-anchor')) {
+        write(null);
+        anchor.scrollIntoView({ block: 'center' });
+        anchor.classList.add('jc-returned');
+        setTimeout(() => anchor.classList.remove('jc-returned'), 1800);
+    } else if (shouldRestore(rec, here(), Date.now(), nav)) {
         write(null);
         if (document.readyState === 'complete') restore(rec); else window.addEventListener('load', () => restore(rec), { once: true });
     }

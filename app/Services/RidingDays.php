@@ -24,6 +24,9 @@ use Illuminate\Validation\ValidationException;
  */
 class RidingDays
 {
+    /** Jours passés modifiables après coup (environ 3 mois). */
+    public const PAST_DAYS = 92;
+
     private array $candidates = [];
 
     private array $mayRide = [];
@@ -152,13 +155,20 @@ class RidingDays
     {
         $to = $rest ? null : $to;
         $day = $date->copy()->startOfDay();
-        if ($day->lt(today())) {
-            throw ValidationException::withMessages(['date' => 'Ce jour est passé.']);
+        // Jour passé : correction après coup (qui a vraiment monté), sur les 3 derniers mois.
+        $past = $day->lt(today());
+        if ($past && $day->lt(today()->subDays(self::PAST_DAYS))) {
+            throw ValidationException::withMessages(['date' => 'Les jours passés se corrigent sur les 3 derniers mois.']);
         }
-        $current = $this->on($horse, $day)['user'];
+        $info = $this->on($horse, $day);
+        $current = $info['user'];
         $manager = $this->access->can($by, $horse, Perm::HORSE_MANAGE);
-        if (! $manager && $current?->id !== $by->id) {
-            throw ValidationException::withMessages(['date' => 'Seule la personne qui monte ce jour-là (ou le propriétaire) peut le laisser.']);
+        // Jour passé resté libre : un cavalier peut indiquer qu'il a monté ce jour-là.
+        $claimsFreeDay = $past && ! $current && empty($info['rest']) && $to?->id === $by->id && ! $rest;
+        if (! $manager && $current?->id !== $by->id && ! $claimsFreeDay) {
+            throw ValidationException::withMessages(['date' => $past
+                ? 'Seule la personne de ce jour-là (ou le propriétaire) peut le corriger.'
+                : 'Seule la personne qui monte ce jour-là (ou le propriétaire) peut le laisser.']);
         }
         if ($to && ! $this->candidates($horse)->contains('id', $to->id)) {
             throw ValidationException::withMessages(['to' => 'Cette personne ne peut pas monter ce cheval.']);
@@ -174,13 +184,19 @@ class RidingDays
                 ['user_id' => $to?->id, 'is_rest' => $rest, 'from_user_id' => $current?->id, 'created_by' => $by->id]);
         }
         $when = $day->translatedFormat('l j F');
+        $link = route('horses.riding-days', $past ? [$horse, 'passe' => 1] : $horse);
+        if ($past) {
+            $this->notifyPastCorrection($horse, $when, $current, $to, $rest, $by, $manager, $link);
+
+            return $change;
+        }
         if ($to && $to->id !== $by->id) {
             $to->notify(new AppNotification('riding_day', 'Jour de monte : '.$when,
-                $by->name.' vous laisse '.$when.' avec '.$horse->shortName().'.', route('horses.riding-days', $horse)));
+                $by->name.' vous laisse '.$when.' avec '.$horse->shortName().'.', $link));
         }
         if ($current && $current->id !== $by->id && $current->id !== $to?->id) {
             $current->notify(new AppNotification('riding_day', 'Jour de monte : '.$when,
-                $by->name.' a attribué '.$when.' '.($to ? 'à '.$to->name : ($rest ? 'comme jour de repos' : 'comme jour libre')).' pour '.$horse->shortName().'.', route('horses.riding-days', $horse)));
+                $by->name.' a attribué '.$when.' '.($to ? 'à '.$to->name : ($rest ? 'comme jour de repos' : 'comme jour libre')).' pour '.$horse->shortName().'.', $link));
         }
         if (! $to && ! $manager) {
             foreach ($this->candidates($horse)->filter(fn ($u) => $u->id !== $by->id && $this->access->can($u, $horse, Perm::HORSE_MANAGE)) as $owner) {
@@ -190,6 +206,24 @@ class RidingDays
         }
 
         return $change;
+    }
+
+    /**
+     * Correction d'un jour passé : les personnes concernées (ancienne et nouvelle personne du jour) sont prévenues ;
+     * le propriétaire l'est quand la correction vient d'un cavalier (jours prévus du mois, demi-pension).
+     */
+    private function notifyPastCorrection(Horse $horse, string $when, ?User $current, ?User $to, bool $rest, User $by, bool $manager, string $link): void
+    {
+        $what = $to ? $to->name.' a monté '.$horse->shortName().' '.$when : ($rest ? $horse->shortName().' était au repos '.$when : $when.' était un jour libre pour '.$horse->shortName());
+        $text = $by->name.' a corrigé un jour passé : '.$what.'.';
+        $title = 'Jour de monte corrigé : '.$when;
+        $notified = collect([$current, $to])->filter()->unique('id')->reject(fn (User $u) => $u->id === $by->id);
+        if (! $manager) {
+            $notified = $notified->merge($this->candidates($horse)->filter(fn ($u) => $u->id !== $by->id && $this->access->can($u, $horse, Perm::HORSE_MANAGE)))->unique('id');
+        }
+        foreach ($notified as $person) {
+            $person->notify(new AppNotification('riding_day', $title, $text, $link));
+        }
     }
 
     /**
@@ -299,6 +333,21 @@ class RidingDays
         }
 
         return $days->count();
+    }
+
+    /**
+     * Jours passés d'une période, du plus récent au plus ancien, jours libres compris (pour corriger après coup) :
+     * [date => ['user' => ?User, 'changed' => bool, 'change' => ?RidingDayChange, 'rest' => bool]].
+     */
+    public function past(Horse $horse, Carbon $from, Carbon $to): array
+    {
+        $map = $this->between(collect([$horse]), $from, $to);
+        $out = [];
+        for ($d = $to->copy()->startOfDay(); $d->gte($from); $d->subDay()) {
+            $out[$d->toDateString()] = $map[$d->toDateString()][$horse->id] ?? ['user' => null, 'changed' => false, 'change' => null, 'rest' => false];
+        }
+
+        return $out;
     }
 
     /** Mois en cours (ou donné) : jours prévus et séances notées, par personne. */

@@ -28,7 +28,23 @@ class RidingDayController extends Controller
         $upcoming = $this->days->between(collect([$horse]), today(), today()->addDays(27));
         $pending = RidingDayRequest::pending()->with(['requester', 'holder'])->where('horse_id', $horse->id)->orderBy('date')->get();
 
+        // Jours passés (?passe=1 à 3) : périodes de 4 semaines, du plus récent au plus ancien, pour corriger après coup.
+        $pastPage = max(0, min(3, (int) $request->query('passe', 0)));
+        $past = [];
+        $pastMonth = null;
+        if ($pastPage) {
+            $pastTo = today()->subDays(1 + 28 * ($pastPage - 1));
+            $pastFrom = $pastPage === 3 ? today()->subDays(RidingDays::PAST_DAYS) : today()->subDays(28 * $pastPage);
+            $past = $this->days->past($horse, $pastFrom, $pastTo);
+            // Mois précédent : ses jours prévus et séances, une fois corrigés.
+            $pastMonth = $pastTo->isSameMonth(today()) ? null : ['label' => $pastTo->translatedFormat('F Y'), 'rows' => $this->days->monthCount($horse, $pastTo)];
+        }
+
         return view('riding-days.show', [
+            'pastPage' => $pastPage,
+            'past' => $past,
+            'pastMonth' => $pastMonth,
+            'morePast' => $pastPage > 0 && $pastPage < 3,
             'horse' => $horse,
             'weekly' => $this->days->weekly($horse),
             'restWeekdays' => $this->days->restWeekdays($horse),
@@ -106,6 +122,14 @@ class RidingDayController extends Controller
         abort_if(! $rest && ! empty($data['to']) && ! $to, 422);
         $this->days->give($horse, Carbon::parse($data['date']), $to, $request->user(), $rest);
         $when = Carbon::parse($data['date'])->translatedFormat('l j F');
+
+        $day = Carbon::parse($data['date'])->startOfDay();
+        if ($day->lt(today())) {
+            // Retour sur le jour corrigé, dans sa période de 4 semaines.
+            $page = max(1, min(3, (int) ceil($day->diffInDays(today()) / 28)));
+
+            return redirect()->to(route('horses.riding-days', [$horse, 'passe' => $page]).'#jour-'.$day->toDateString())->with('success', ucfirst($when).' corrigé : '.($rest ? 'jour de repos.' : ($to ? $to->name.' a monté '.$horse->shortName().'.' : 'jour libre.')));
+        }
 
         return back()->with('success', $rest ? ucfirst($when).' : jour de repos pour '.$horse->shortName().'.' : ($to ? ucfirst($when).' : '.$to->name.' monte '.$horse->shortName().'.' : ucfirst($when).' laissé libre.'));
     }
