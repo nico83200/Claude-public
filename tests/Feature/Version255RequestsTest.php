@@ -15,7 +15,7 @@ class Version255RequestsTest extends TestCase
     {
         $cases = [
             'paul MARTIN' => 'Paul Martin', 'LÉA DURAND' => 'Léa Durand', 'jean-PIERRE dupont' => 'Jean-Pierre Dupont',
-            'charles DE GAULLE' => 'Charles de Gaulle', 'anne d\'artagnan' => 'Anne d\'Artagnan', 'o\'neil' => 'O\'Neil',
+            'charles DE GAULLE' => 'Charles De Gaulle', 'anne d\'artagnan' => 'Anne D\'Artagnan', 'jean de la fontaine' => 'Jean De La Fontaine', 'o\'neil' => 'O\'Neil',
             '  marie   claire ' => 'Marie Claire', 'Claire Dupont (démo)' => 'Claire Dupont (démo)', 'ÉLOÏSE étienne-LÉGER' => 'Éloïse Étienne-Léger',
         ];
         foreach ($cases as $typed => $expected) {
@@ -51,5 +51,15 @@ class Version255RequestsTest extends TestCase
         $this->assertSame(['Paul Martin', 'Paul Martin'], [$user->fresh()->name, $user->fresh()->personalOrganization()->name]);
         $this->assertSame('Marc Roux', $pro->fresh()->fullName());
         $this->assertSame('Écurie DU LAC', $stable->fresh()->name, 'Le nom d\'une écurie n\'est pas un nom de personne.');
+    }
+
+    public function test_particles_already_saved_get_a_capital_letter(): void
+    {
+        $user = $this->user(['name' => 'Charles Martin']);
+        DB::table('users')->where('id', $user->id)->update(['name' => 'Charles de Gaulle']);
+        DB::table('organizations')->where('id', $user->personalOrganization()->id)->update(['name' => 'Charles de Gaulle']);
+
+        (require database_path('migrations/2026_01_01_007100_capitalize_name_particles.php'))->up();
+        $this->assertSame(['Charles De Gaulle', 'Charles De Gaulle'], [$user->fresh()->name, $user->fresh()->personalOrganization()->name]);
     }
 }
